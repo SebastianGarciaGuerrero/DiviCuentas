@@ -9,11 +9,11 @@ createRoot(document.getElementById('root')).render(
   </StrictMode>,
 )
 
-// Service worker solo en producción: en desarrollo estorba al recargar.
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => {
-      /* si falla, la app funciona igual, solo no queda instalable */
-    })
-  })
+// La versión anterior se instalaba como app (service worker). Lo damos de baja
+// para que nadie quede pegado con la versión vieja en caché.
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker
+    .getRegistrations()
+    .then((regs) => regs.forEach((r) => r.unregister()))
+    .catch(() => {})
 }

@@ -1,132 +1,86 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach } from "vitest";
-import { cargar, guardar, resetear, estadoInicial, mesId, nombreMes, uid } from "./storage";
-
-const KEY = "divicuentas:v1";
+import { cargar, guardar } from "./storage";
 
 beforeEach(() => localStorage.clear());
 
 describe("cargar", () => {
-  it("parte vacío y sin datos de ejemplo la primera vez", () => {
+  it("la primera vez parte con dos personas vacías y sin cuentas", () => {
     const s = cargar();
-    expect(s.configurado).toBe(false);
-    expect(s.participantes).toEqual([]);
-    expect(s.hogar.nombre).toBe("");
-    // el mes actual existe pero sin gastos
-    expect(s.meses[s.mesActivo].gastos).toEqual([]);
+    expect(s.personas).toHaveLength(2);
+    expect(s.personas.every((p) => p.nombre === "" && p.ingreso === 0)).toBe(true);
+    expect(s.cuentas).toEqual([]);
   });
 
-  it("devuelve lo guardado tal cual", () => {
-    const original = { ...estadoInicial(), configurado: true, hogar: { nombre: "Casa" } };
-    guardar(original);
-    expect(cargar().hogar.nombre).toBe("Casa");
-  });
-
-  it("no vuelve a mostrar la bienvenida a quien ya tenía datos", () => {
-    // formato anterior: sin la bandera "configurado"
-    localStorage.setItem(
-      KEY,
-      JSON.stringify({
-        version: 1,
-        hogar: { nombre: "Casa Vieja" },
-        participantes: [{ id: "a", nombre: "Ana", ingreso: 500000 }],
-        mesActivo: "2026-07",
-        meses: { "2026-07": { gastos: [] } },
-      })
-    );
-    expect(cargar().configurado).toBe(true);
-  });
-
-  it("manda a la bienvenida si el dato viejo no tenía personas", () => {
-    localStorage.setItem(
-      KEY,
-      JSON.stringify({ version: 1, hogar: { nombre: "" }, participantes: [], meses: {} })
-    );
-    expect(cargar().configurado).toBe(false);
-  });
-
-  it("completa categoría y estado de pago en gastos viejos", () => {
-    localStorage.setItem(
-      KEY,
-      JSON.stringify({
-        version: 1,
-        configurado: true,
-        hogar: { nombre: "Casa" },
-        participantes: [{ id: "a", nombre: "Ana", ingreso: 500000 }],
-        mesActivo: "2026-07",
-        meses: {
-          "2026-07": {
-            gastos: [{ id: "g1", nombre: "Luz", monto: 30000, pagadoPor: "a" }],
-          },
-        },
-      })
-    );
-    const [gasto] = cargar().meses["2026-07"].gastos;
-    expect(gasto.categoria).toBe("basicos");
-    expect(gasto.pagado).toBe(false);
-    // no pisa lo que ya existía
-    expect(gasto.monto).toBe(30000);
-  });
-
-  it("no pisa la categoría ni el pago si ya venían definidos", () => {
-    localStorage.setItem(
-      KEY,
-      JSON.stringify({
-        version: 1,
-        configurado: true,
-        hogar: { nombre: "Casa" },
-        participantes: [{ id: "a", nombre: "Ana", ingreso: 0 }],
-        mesActivo: "2026-07",
-        meses: {
-          "2026-07": {
-            gastos: [
-              {
-                id: "g1",
-                nombre: "Luz",
-                monto: 30000,
-                pagadoPor: "a",
-                categoria: "otros",
-                pagado: true,
-              },
-            ],
-          },
-        },
-      })
-    );
-    const [gasto] = cargar().meses["2026-07"].gastos;
-    expect(gasto.categoria).toBe("otros");
-    expect(gasto.pagado).toBe(true);
-  });
-
-  it("se recupera si el dato guardado está corrupto", () => {
-    localStorage.setItem(KEY, "{no es json");
+  it("devuelve lo guardado", () => {
+    guardar({
+      version: 2,
+      personas: [{ id: "a", nombre: "Ana", ingreso: 500000 }],
+      cuentas: [{ id: "1", nombre: "Luz", monto: 30000 }],
+    });
     const s = cargar();
-    expect(s.configurado).toBe(false);
-    expect(s.participantes).toEqual([]);
+    expect(s.personas[0].nombre).toBe("Ana");
+    expect(s.cuentas[0].monto).toBe(30000);
+  });
+
+  it("si el dato está corrupto parte de cero", () => {
+    localStorage.setItem("divicuentas:v2", "{no es json");
+    expect(cargar().cuentas).toEqual([]);
   });
 });
 
-describe("resetear", () => {
-  it("deja el estado como recién instalado", () => {
-    guardar({ ...estadoInicial(), configurado: true });
-    const s = resetear();
-    expect(s.configurado).toBe(false);
-    expect(cargar().configurado).toBe(false);
-  });
-});
+describe("datos de la versión anterior", () => {
+  const viejo = {
+    version: 1,
+    configurado: true,
+    hogar: { nombre: "Casa" },
+    participantes: [
+      { id: "s", nombre: "Seba", ingreso: 1200000 },
+      { id: "j", nombre: "Javi", ingreso: 800000 },
+    ],
+    mesActivo: "2026-12",
+    meses: {
+      "2026-11": { gastos: [{ id: "x", nombre: "Viejo", monto: 1 }] },
+      "2026-12": {
+        gastos: [
+          {
+            id: "g1",
+            nombre: "Luz",
+            monto: 30000,
+            emoji: "💡",
+            pagadoPor: "s",
+            reparto: "iguales",
+            pagado: true,
+          },
+        ],
+      },
+    },
+  };
 
-describe("utilidades de mes", () => {
-  it("arma el id del mes con cero a la izquierda", () => {
-    expect(mesId(new Date(2026, 0, 15))).toBe("2026-01");
-    expect(mesId(new Date(2026, 11, 1))).toBe("2026-12");
+  it("trae las personas y las cuentas del mes abierto", () => {
+    localStorage.setItem("divicuentas:v1", JSON.stringify(viejo));
+    const s = cargar();
+    expect(s.personas.map((p) => p.nombre)).toEqual(["Seba", "Javi"]);
+    expect(s.cuentas).toEqual([{ id: "g1", nombre: "Luz", monto: 30000 }]);
   });
 
-  it("muestra el mes en español con mayúscula inicial", () => {
-    expect(nombreMes("2026-07")).toMatch(/^Julio/);
+  it("no borra los datos viejos", () => {
+    localStorage.setItem("divicuentas:v1", JSON.stringify(viejo));
+    cargar();
+    expect(localStorage.getItem("divicuentas:v1")).not.toBeNull();
   });
 
-  it("genera ids distintos", () => {
-    const ids = new Set(Array.from({ length: 500 }, uid));
-    expect(ids.size).toBe(500);
+  it("si ya hay datos nuevos, ignora los viejos", () => {
+    localStorage.setItem("divicuentas:v1", JSON.stringify(viejo));
+    guardar({ version: 2, personas: [{ id: "a", nombre: "Ana", ingreso: 1 }], cuentas: [] });
+    expect(cargar().personas.map((p) => p.nombre)).toEqual(["Ana"]);
+  });
+
+  it("si el dato viejo no tenía personas, deja dos vacías", () => {
+    localStorage.setItem(
+      "divicuentas:v1",
+      JSON.stringify({ ...viejo, participantes: [] })
+    );
+    expect(cargar().personas).toHaveLength(2);
   });
 });
