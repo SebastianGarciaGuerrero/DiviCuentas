@@ -1,95 +1,73 @@
-// Persistencia en localStorage. Toda la data del hogar vive acá hasta que
-// enchufemos un backend (Supabase). La forma del estado está pensada para
-// migrar directo a tablas: participantes, meses y gastos.
+// Guarda personas y cuentas en el navegador (localStorage). Sin backend.
 
-import { sugerirCategoria } from "./parseGastos";
-
-const KEY = "divicuentas:v1";
-
-export const mesId = (fecha = new Date()) =>
-  `${fecha.getFullYear()}-${String(fecha.getMonth() + 1).padStart(2, "0")}`;
-
-export const nombreMes = (id) => {
-  const [y, m] = id.split("-").map(Number);
-  const nombre = new Date(y, m - 1, 1).toLocaleDateString("es-CL", {
-    month: "long",
-    year: "numeric",
-  });
-  return nombre.charAt(0).toUpperCase() + nombre.slice(1);
-};
+const KEY = "divicuentas:v2";
+// Datos de la versión anterior (con meses, historial, etc.). Solo se leen
+// para no perder lo que la gente ya tenía; nunca se borran.
+const KEY_ANTERIOR = "divicuentas:v1";
 
 export const uid = () =>
   Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
-// Estado inicial vacío: sin datos inventados. `configurado: false` hace que
-// la app muestre la pantalla de bienvenida y sea el usuario quien ingrese
-// el nombre del hogar y quiénes viven ahí.
-export const estadoInicial = () => {
-  const actual = mesId();
+export const estadoInicial = () => ({
+  version: 2,
+  personas: [
+    { id: uid(), nombre: "", ingreso: 0 },
+    { id: uid(), nombre: "", ingreso: 0 },
+  ],
+  cuentas: [],
+});
+
+const persona = (p) => ({
+  id: p.id ?? uid(),
+  nombre: String(p.nombre ?? ""),
+  ingreso: Number(p.ingreso) || 0,
+});
+
+const cuenta = (c) => ({
+  id: c.id ?? uid(),
+  nombre: String(c.nombre ?? ""),
+  monto: Number(c.monto) || 0,
+});
+
+// Toma lo que sirve del formato anterior: las personas y las cuentas del
+// mes que estaba abierto. El resto (historial, pagado, quién pagó) se descarta.
+export const desdeAnterior = (viejo) => {
+  const mes = viejo?.meses?.[viejo?.mesActivo];
+  const personas = (viejo?.participantes ?? []).map(persona);
   return {
-    version: 1,
-    configurado: false,
-    hogar: { nombre: "" },
-    participantes: [],
-    mesActivo: actual,
-    meses: { [actual]: { gastos: [] } },
+    version: 2,
+    personas: personas.length ? personas : estadoInicial().personas,
+    cuentas: (mes?.gastos ?? []).map(cuenta),
   };
 };
 
-// Completa los datos guardados por versiones anteriores. Se ejecuta en cada
-// carga, así que debe ser idempotente y no perder nada de lo que ya existe.
-export const migrar = (estado) => {
-  const s = { ...estado };
-
-  // Antes no existía la bandera: quien ya tenía personas no debe ver la
-  // pantalla de bienvenida otra vez.
-  if (s.configurado === undefined) {
-    s.configurado = (s.participantes?.length ?? 0) > 0;
+const leer = (key) => {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null; // dato corrupto
   }
-
-  // Los gastos viejos no tienen categoría ni estado de pago.
-  s.meses = Object.fromEntries(
-    Object.entries(s.meses ?? {}).map(([id, mes]) => [
-      id,
-      {
-        ...mes,
-        gastos: (mes.gastos ?? []).map((g) => ({
-          ...g,
-          categoria: g.categoria ?? sugerirCategoria(g.nombre ?? ""),
-          pagado: g.pagado ?? false,
-        })),
-      },
-    ])
-  );
-
-  return s;
 };
 
 export const cargar = () => {
-  try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) {
-      const guardado = JSON.parse(raw);
-      return migrar(guardado);
-    }
-  } catch {
-    /* dato corrupto: partimos de cero */
+  const actual = leer(KEY);
+  if (actual) {
+    return {
+      version: 2,
+      personas: (actual.personas ?? []).map(persona),
+      cuentas: (actual.cuentas ?? []).map(cuenta),
+    };
   }
-  const inicial = estadoInicial();
-  guardar(inicial);
-  return inicial;
+  const anterior = leer(KEY_ANTERIOR);
+  if (anterior) return desdeAnterior(anterior);
+  return estadoInicial();
 };
 
 export const guardar = (estado) => {
   try {
     localStorage.setItem(KEY, JSON.stringify(estado));
   } catch {
-    /* almacenamiento lleno / bloqueado */
+    /* almacenamiento lleno o bloqueado */
   }
-};
-
-export const resetear = () => {
-  const inicial = estadoInicial();
-  guardar(inicial);
-  return inicial;
 };
